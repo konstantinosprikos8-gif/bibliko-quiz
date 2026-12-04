@@ -1,0 +1,1139 @@
+<!-- ... existing code ... -->
+                    <div>
+                        <label class="block text-sm font-bold text-jw-navy mb-2.5">2. Αριθμός Ερωτήσεων</label>
+                        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2" id="question-count-selector">
+                            <button type="button" data-count="5" onclick="app.setQuestionCount(5)" class="count-opt py-2.5 rounded-xl border text-sm font-bold transition">5</button>
+                            <button type="button" data-count="10" onclick="app.setQuestionCount(10)" class="count-opt py-2.5 rounded-xl border text-sm font-bold transition">10</button>
+                            <button type="button" data-count="15" onclick="app.setQuestionCount(15)" class="count-opt py-2.5 rounded-xl border text-sm font-bold transition">15</button>
+                            <button type="button" data-count="20" onclick="app.setQuestionCount(20)" class="count-opt py-2.5 rounded-xl border text-sm font-bold transition">20</button>
+                            <button type="button" data-count="30" onclick="app.setQuestionCount(30)" class="count-opt py-2.5 rounded-xl border text-sm font-bold transition">30</button>
+                            <button type="button" data-count="50" onclick="app.setQuestionCount(50)" class="count-opt py-2.5 rounded-xl border text-sm font-bold transition">50</button>
+                        </div>
+                        <div class="mt-2.5 flex items-center gap-2">
+                            <label for="custom-question-count" class="text-xs font-semibold text-jw-muted">Ή δικός σου αριθμός:</label>
+                            <input type="number" id="custom-question-count" min="1" max="250" value="10" onchange="app.setQuestionCount(this.value)" oninput="app.setQuestionCount(this.value)" class="w-24 px-3 py-1.5 rounded-xl border border-slate-300 focus:border-jw-blue outline-none text-sm font-bold text-jw-navy text-center">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-sm font-bold text-jw-navy mb-2.5">3. Χρόνος ανά Ερώτηση</label>
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="timer-selector">
+                            <button type="button" data-time="15" onclick="app.setTimeLimit(15)" class="time-opt py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">15 δευτ.</button>
+                            <button type="button" data-time="25" onclick="app.setTimeLimit(25)" class="time-opt py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">25 δευτ.</button>
+                            <button type="button" data-time="40" onclick="app.setTimeLimit(40)" class="time-opt py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">40 δευτ.</button>
+                            <button type="button" data-time="0" onclick="app.setTimeLimit(0)" class="time-opt py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition">Χωρίς</button>
+                        </div>
+                    </div>
+<!-- ... existing code ... -->
+        class SoundEffects {
+            constructor() {
+                this.enabled = true;
+                this.ctx = null;
+            }
+            ensureContext() {
+                if (!this.ctx && (window.AudioContext || window.webkitAudioContext)) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+            playTone(freq, duration = 0.14, type = 'sine', delay = 0) {
+                if (!this.enabled) return;
+                try {
+                    this.ensureContext();
+                    if (!this.ctx) return;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime + delay);
+                    gain.gain.setValueAtTime(0.12, this.ctx.currentTime + delay);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + delay + duration);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(this.ctx.currentTime + delay);
+                    osc.stop(this.ctx.currentTime + delay + duration);
+                } catch (_) {}
+            }
+            playClick() { this.playTone(520, 0.06, 'triangle'); }
+            playCorrect() {
+                this.playTone(523.25, 0.12, 'triangle', 0);
+                this.playTone(659.25, 0.12, 'triangle', 0.1);
+                this.playTone(783.99, 0.22, 'triangle', 0.2);
+            }
+            playWrong() {
+                this.playTone(260, 0.18, 'sawtooth', 0);
+                this.playTone(195, 0.25, 'sawtooth', 0.14);
+            }
+            playFinish() {
+                [523.25, 659.25, 783.99, 1046.5].forEach((n, idx) => {
+                    this.playTone(n, 0.18, 'triangle', idx * 0.12);
+                });
+            }
+        }
+
+        /**
+         * =========================================================================
+         * 3. ΚΥΡΙΩΣ ΕΦΑΡΜΟΓΗ ΚΟΥΙΖ (ΠΛΗΡΗΣ ΛΟΓΙΚΗ ΠΑΙΧΝΙΔΙΟΥ & UI)
+         * =========================================================================
+         */
+        class BibleQuizApp {
+            constructor() {
+                this.sound = new SoundEffects();
+                this.avatars = ['🦁', '🕊️', '🌿', '⭐', '📜', '🐑', '⚓', '🏛️'];
+                this.categories = [
+                    "Βιβλικά Πρόσωπα",
+                    "Βιβλία & Προφητείες",
+                    "Γεγονότα & Θαύματα",
+                    "Γεωγραφία & Ιστορία",
+                    "Παραβολές & Διδασκαλίες του Ιησού",
+                    "Βιβλικές Αρχές & Χριστιανική Ζωή"
+                ];
+
+                // Κατάσταση Ρυθμίσεων
+                this.mode = 'local'; // 'local', 'online', 'solo'
+                this.selectedCategories = new Set(this.categories);
+                this.questionCount = 10;
+                this.timeLimit = 25; // 0 = Χωρίς χρονόμετρο
+
+                // Τοπικοί Παίκτες
+                this.localPlayers = [
+                    { id: 'p1', name: 'Ομάδα Α', avatar: '🦁', score: 0, streak: 0, correct: 0 },
+                    { id: 'p2', name: 'Ομάδα Β', avatar: '🕊️', score: 0, streak: 0, correct: 0 }
+                ];
+
+                // Custom Ερωτήσεις & Ρεκόρ
+                this.customQuestions = this.loadCustomQuestions();
+                this.soloRecord = parseInt(localStorage.getItem('jw_quiz_solo_record') || '0', 10) || 0;
+
+                // Κατάσταση Ενεργού Παιχνιδιού
+                this.activeQuestions = [];
+                this.currentQuestionIdx = 0;
+                this.currentTurnPlayerIdx = 0;
+                this.timerInterval = null;
+                this.timeLeft = 25;
+                this.hasAnsweredCurrent = false;
+                this.used5050InGame = false;
+                this.usedHintInGame = false;
+
+                // Online κατάσταση (με τοπικό συγχρονισμό/fallback ώστε να λειτουργεί άμεσα)
+                this.online = {
+                    roomCode: null,
+                    isHost: false,
+                    myId: 'user_' + Math.random().toString(36).slice(2, 8),
+                    players: [],
+                    answersForCurrentQ: {}
+                };
+
+                // Εκκίνηση Firebase αν υπάρχουν ρυθμίσεις περιβάλλοντος
+                this.initFirebaseIfAvailable();
+
+                // Αρχικοποίηση διεπαφής
+                this.renderHomeStats();
+                this.renderSetupControls();
+                this.showView('home');
+            }
+
+            async initFirebaseIfAvailable() {
+                try {
+                    if (window.__firebase_config) {
+                        const cfg = JSON.parse(window.__firebase_config);
+                        const fbApp = initializeApp(cfg);
+                        this.auth = getAuth(fbApp);
+                        this.db = getFirestore(fbApp);
+                        if (window.__initial_auth_token) {
+                            await signInWithCustomToken(this.auth, window.__initial_auth_token);
+                        } else {
+                            await signInAnonymously(this.auth);
+                        }
+                        this.firebaseReady = true;
+                    }
+                } catch (_) {
+                    this.firebaseReady = false;
+                }
+            }
+
+            loadCustomQuestions() {
+                try {
+                    const raw = localStorage.getItem('jw_quiz_custom_questions');
+                    const parsed = raw ? JSON.parse(raw) : [];
+                    return Array.isArray(parsed) ? parsed : [];
+                } catch (_) {
+                    return [];
+                }
+            }
+
+            saveCustomQuestionsToStorage() {
+                localStorage.setItem('jw_quiz_custom_questions', JSON.stringify(this.customQuestions));
+            }
+
+            getAllQuestions() {
+                return [...QUESTIONS_DATABASE, ...this.customQuestions];
+            }
+
+            renderHomeStats() {
+                const total = this.getAllQuestions().length;
+                const badge = document.getElementById('total-questions-badge');
+                const rec = document.getElementById('home-solo-record');
+                if (badge) badge.textContent = total;
+                if (rec) rec.textContent = this.soloRecord;
+            }
+
+            showToast(message, type = 'info') {
+                const container = document.getElementById('toast-container');
+                if (!container) return;
+                const el = document.createElement('div');
+                const palette = {
+                    info: 'bg-jw-navy text-white border-blue-400/30',
+                    success: 'bg-emerald-700 text-white border-emerald-400/30',
+                    error: 'bg-rose-700 text-white border-rose-400/30'
+                };
+                el.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-xl border text-sm font-medium animate-enter ${palette[type] || palette.info}`;
+                el.textContent = message;
+                container.appendChild(el);
+                setTimeout(() => {
+                    el.style.opacity = '0';
+                    el.style.transform = 'translateY(6px)';
+                    el.style.transition = 'all 0.2s ease';
+                    setTimeout(() => el.remove(), 220);
+                }, 2600);
+            }
+
+            askConfirm(title, message, onConfirm) {
+                const modal = document.getElementById('confirm-modal');
+                const titleEl = document.getElementById('confirm-title');
+                const msgEl = document.getElementById('confirm-message');
+                const okBtn = document.getElementById('confirm-ok-btn');
+                const cancelBtn = document.getElementById('confirm-cancel-btn');
+
+                titleEl.textContent = title;
+                msgEl.textContent = message;
+                modal.classList.remove('hidden');
+
+                const cleanup = () => {
+                    modal.classList.add('hidden');
+                    okBtn.onclick = null;
+                    cancelBtn.onclick = null;
+                };
+
+                cancelBtn.onclick = () => {
+                    this.sound.playClick();
+                    cleanup();
+                };
+
+                okBtn.onclick = () => {
+                    this.sound.playClick();
+                    cleanup();
+                    if (typeof onConfirm === 'function') onConfirm();
+                };
+            }
+
+            showView(viewName) {
+                this.clearTimer();
+                const views = ['home', 'setup', 'lobby', 'game', 'results'];
+                views.forEach(v => {
+                    const sec = document.getElementById(`view-${v}`);
+                    if (sec) sec.classList.toggle('hidden', v !== viewName);
+                });
+                const btnHome = document.getElementById('btn-home');
+                if (btnHome) {
+                    btnHome.classList.toggle('hidden', viewName === 'home');
+                }
+                if (viewName === 'home') {
+                    this.renderHomeStats();
+                }
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+
+            confirmReturnHome() {
+                this.sound.playClick();
+                const gameVisible = !document.getElementById('view-game').classList.contains('hidden');
+                if (gameVisible) {
+                    this.askConfirm(
+                        'Επιστροφή στην Αρχική',
+                        'Θέλετε σίγουρα να διακόψετε το τρέχον παιχνίδι και να επιστρέψετε στην αρχική οθόνη;',
+                        () => this.showView('home')
+                    );
+                } else {
+                    this.showView('home');
+                }
+            }
+
+            toggleSound() {
+                this.sound.enabled = !this.sound.enabled;
+                const icon = document.getElementById('sound-icon');
+                const label = document.getElementById('sound-label');
+                if (icon) icon.textContent = this.sound.enabled ? '🔊' : '🔇';
+                if (label) label.textContent = this.sound.enabled ? 'Ήχος' : 'Σίγαση';
+                if (this.sound.enabled) this.sound.playClick();
+            }
+
+            // =====================================================================
+            // ΡΥΘΜΙΣΕΙΣ ΠΑΙΧΝΙΔΙΟΥ (SETUP)
+            // =====================================================================
+            selectMode(mode) {
+                this.sound.playClick();
+                this.mode = mode;
+
+                const badge = document.getElementById('setup-mode-badge');
+                const localPanel = document.getElementById('local-players-panel');
+                const onlinePanel = document.getElementById('online-entry-panel');
+                const rulesPanel = document.getElementById('quiz-rules-panel');
+                const startBtnWrap = document.getElementById('setup-start-btn-wrapper');
+
+                localPanel.classList.add('hidden');
+                onlinePanel.classList.add('hidden');
+                rulesPanel.classList.remove('hidden');
+                startBtnWrap.classList.remove('hidden');
+
+                if (mode === 'local') {
+                    badge.textContent = 'Τοπικό Παιχνίδι (Ομάδες / Παίκτες)';
+                    localPanel.classList.remove('hidden');
+                    this.renderLocalPlayersList();
+                } else if (mode === 'online') {
+                    badge.textContent = 'Online Δωμάτιο';
+                    onlinePanel.classList.remove('hidden');
+                } else {
+                    badge.textContent = 'Ατομική Εξάσκηση';
+                }
+
+                this.renderSetupControls();
+                this.showView('setup');
+            }
+
+            renderLocalPlayersList() {
+                const list = document.getElementById('local-players-list');
+                const addBtn = document.getElementById('btn-add-player');
+                if (!list) return;
+                list.innerHTML = '';
+
+                this.localPlayers.forEach((p, idx) => {
+                    const row = document.createElement('div');
+                    row.className = 'flex items-center gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200';
+                    row.innerHTML = `
+                        <button type="button" onclick="app.cyclePlayerAvatar(${idx})" class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-xl shadow-sm hover:scale-105 transition" title="Αλλαγή εικονιδίου">${p.avatar}</button>
+                        <input type="text" value="${p.name}" maxlength="18" oninput="app.updatePlayerName(${idx}, this.value)" placeholder="Όνομα παίκτη / ομάδας" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-jw-navy focus:border-jw-blue outline-none">
+                        ${this.localPlayers.length > 2 ? `<button type="button" onclick="app.removeLocalPlayer(${idx})" class="w-9 h-9 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-sm transition" title="Αφαίρεση">✕</button>` : ''}
+                    `;
+                    list.appendChild(row);
+                });
+
+                if (addBtn) {
+                    addBtn.disabled = this.localPlayers.length >= 8;
+                    addBtn.classList.toggle('opacity-40', this.localPlayers.length >= 8);
+                }
+            }
+
+            addLocalPlayer() {
+                if (this.localPlayers.length >= 8) return;
+                this.sound.playClick();
+                const idx = this.localPlayers.length;
+                this.localPlayers.push({
+                    id: 'p_' + Date.now() + '_' + idx,
+                    name: `Ομάδα ${String.fromCharCode(65 + idx)}`,
+                    avatar: this.avatars[idx % this.avatars.length],
+                    score: 0,
+                    streak: 0,
+                    correct: 0
+                });
+                this.renderLocalPlayersList();
+            }
+
+            removeLocalPlayer(idx) {
+                if (this.localPlayers.length <= 2) return;
+                this.sound.playClick();
+                this.localPlayers.splice(idx, 1);
+                this.renderLocalPlayersList();
+            }
+
+            updatePlayerName(idx, val) {
+                if (this.localPlayers[idx]) {
+                    this.localPlayers[idx].name = val;
+                }
+            }
+
+            cyclePlayerAvatar(idx) {
+                if (!this.localPlayers[idx]) return;
+                this.sound.playClick();
+                const currIdx = this.avatars.indexOf(this.localPlayers[idx].avatar);
+                this.localPlayers[idx].avatar = this.avatars[(currIdx + 1) % this.avatars.length];
+                this.renderLocalPlayersList();
+            }
+
+            renderSetupControls() {
+                // 1. Κατηγορίες
+                const catGrid = document.getElementById('categories-grid');
+                if (catGrid) {
+                    const allQs = this.getAllQuestions();
+                    catGrid.innerHTML = '';
+                    this.categories.forEach(cat => {
+                        const countInCat = allQs.filter(q => q.category === cat).length;
+                        const active = this.selectedCategories.has(cat);
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.onclick = () => this.toggleCategory(cat);
+                        btn.className = `p-3 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
+                            active
+                                ? 'bg-jw-light border-jw-blue text-jw-navy font-semibold shadow-sm'
+                                : 'bg-white border-slate-200 text-jw-muted hover:border-slate-300'
+                        }`;
+                        btn.innerHTML = `
+                            <span class="text-xs sm:text-sm leading-tight">${active ? '✓ ' : ''}${cat}</span>
+                            <span class="text-[11px] px-2 py-0.5 rounded-full ${active ? 'bg-jw-blue text-white' : 'bg-slate-100 text-slate-600'} font-bold shrink-0">${countInCat}</span>
+                        `;
+                        catGrid.appendChild(btn);
+                    });
+                }
+
+                // 2. Αριθμός ερωτήσεων
+                const maxAvailable = Math.max(1, this.getFilteredQuestions().length);
+                document.querySelectorAll('.count-opt').forEach(btn => {
+                    const c = parseInt(btn.dataset.count, 10);
+                    const isSelected = this.questionCount === c;
+                    btn.className = `count-opt py-2.5 rounded-xl border text-sm font-bold transition ${
+                        isSelected
+                            ? 'bg-jw-blue border-jw-blue text-white shadow-sm'
+                            : 'bg-white border-slate-200 text-jw-navy hover:border-jw-blue/50'
+                    }`;
+                });
+                const customInput = document.getElementById('custom-question-count');
+                if (customInput) {
+                    customInput.max = maxAvailable;
+                    if (document.activeElement !== customInput) {
+                        customInput.value = this.questionCount;
+                    }
+                }
+
+                // 3. Χρονόμετρο
+                document.querySelectorAll('.time-opt').forEach(btn => {
+                    const t = parseInt(btn.dataset.time, 10);
+                    const isSelected = this.timeLimit === t;
+                    btn.className = `time-opt py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition ${
+                        isSelected
+                            ? 'bg-jw-navy border-jw-navy text-white shadow-sm'
+                            : 'bg-white border-slate-200 text-jw-navy hover:border-jw-navy/50'
+                    }`;
+                });
+            }
+
+            toggleCategory(cat) {
+                this.sound.playClick();
+                if (this.selectedCategories.has(cat)) {
+                    if (this.selectedCategories.size === 1) {
+                        this.showToast('Πρέπει να παραμένει τουλάχιστον μία κατηγορία επιλεγμένη.', 'info');
+                        return;
+                    }
+                    this.selectedCategories.delete(cat);
+                } else {
+                    this.selectedCategories.add(cat);
+                }
+                this.renderSetupControls();
+            }
+
+            toggleAllCategories() {
+                this.sound.playClick();
+                if (this.selectedCategories.size === this.categories.length) {
+                    this.selectedCategories = new Set([this.categories[0]]);
+                } else {
+                    this.selectedCategories = new Set(this.categories);
+                }
+                this.renderSetupControls();
+            }
+
+            setQuestionCount(val) {
+                const parsed = parseInt(val, 10);
+                if (Number.isNaN(parsed)) return;
+                const maxAvailable = Math.max(1, this.getFilteredQuestions().length);
+                this.questionCount = Math.max(1, Math.min(parsed, maxAvailable));
+                this.sound.playClick();
+                this.renderSetupControls();
+            }
+
+            setTimeLimit(sec) {
+                this.sound.playClick();
+                this.timeLimit = parseInt(sec, 10);
+                this.renderSetupControls();
+            }
+
+            getFilteredQuestions() {
+                const all = this.getAllQuestions();
+                const filtered = all.filter(q => this.selectedCategories.has(q.category));
+                return filtered.length > 0 ? filtered : all;
+            }
+
+            shuffleArray(arr) {
+                const copy = [...arr];
+                for (let i = copy.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [copy[i], copy[j]] = [copy[j], copy[i]];
+                }
+                return copy;
+            }
+
+            prepareQuestionSet() {
+                const pool = this.getFilteredQuestions();
+                const picked = this.shuffleArray(pool).slice(0, Math.min(this.questionCount, pool.length));
+                // Ανακατεύουμε τις επιλογές κάθε ερώτησης διατηρώντας τη σωστή απάντηση
+                return picked.map(q => {
+                    const indexedOpts = q.options.map((text, idx) => ({
+                        text,
+                        isCorrect: idx === q.correctIndex
+                    }));
+                    const shuffledOpts = this.shuffleArray(indexedOpts);
+                    return {
+                        category: q.category,
+                        question: q.question,
+                        options: shuffledOpts.map(o => o.text),
+                        correctIndex: shuffledOpts.findIndex(o => o.isCorrect),
+                        scripture: q.scripture,
+                        explanation: q.explanation
+                    };
+                });
+            }
+
+            // =====================================================================
+            // ONLINE LOBBY (ΔΗΜΙΟΥΡΓΙΑ / ΕΙΣΟΔΟΣ / ΕΝΑΡΞΗ)
+            // =====================================================================
+            generateRoomCode() {
+                const chars = 'ΑΒΓΔΕΖΗΘΙΚΛΜΝΠΡΣΤΥΦΧΨΩ';
+                let code = '';
+                for (let i = 0; i < 4; i++) {
+                    code += chars[Math.floor(Math.random() * chars.length)];
+                }
+                return code;
+            }
+
+            createOnlineRoom() {
+                this.sound.playClick();
+                const nameInput = document.getElementById('online-host-name');
+                const hostName = (nameInput?.value || '').trim() || 'Οικοδεσπότης';
+                const code = this.generateRoomCode();
+
+                this.online = {
+                    roomCode: code,
+                    isHost: true,
+                    myId: this.online.myId,
+                    players: [
+                        { id: this.online.myId, name: hostName, avatar: '👑', score: 0, streak: 0, correct: 0, isHost: true }
+                    ],
+                    answersForCurrentQ: {}
+                };
+
+                // Αποθήκευση δωματίου σε localStorage για δοκιμές σε πολλαπλές καρτέλες του ίδιου browser
+                localStorage.setItem(`jw_room_${code}`, JSON.stringify({
+                    code,
+                    players: this.online.players,
+                    started: false,
+                    questions: null
+                }));
+
+                this.renderLobby();
+                this.showView('lobby');
+                this.showToast(`Δημιουργήθηκε το δωμάτιο ${code}!`, 'success');
+            }
+
+            joinOnlineRoom() {
+                this.sound.playClick();
+                const nameInput = document.getElementById('online-join-name');
+                const codeInput = document.getElementById('online-room-code-input');
+                const playerName = (nameInput?.value || '').trim() || 'Παίκτης';
+                const code = (codeInput?.value || '').trim().toUpperCase();
+
+                if (code.length < 2) {
+                    this.showToast('Εισάγετε έναν έγκυρο κωδικό δωματίου.', 'error');
+                    return;
+                }
+
+                const existingRaw = localStorage.getItem(`jw_room_${code}`);
+                let roomData = existingRaw ? JSON.parse(existingRaw) : {
+                    code,
+                    players: [{ id: 'host_' + code, name: 'Οικοδεσπότης', avatar: '👑', score: 0, streak: 0, correct: 0, isHost: true }],
+                    started: false,
+                    questions: null
+                };
+
+                const newPlayer = {
+                    id: this.online.myId,
+                    name: playerName,
+                    avatar: this.avatars[roomData.players.length % this.avatars.length],
+                    score: 0,
+                    streak: 0,
+                    correct: 0,
+                    isHost: false
+                };
+
+                if (!roomData.players.some(p => p.id === this.online.myId)) {
+                    roomData.players.push(newPlayer);
+                }
+                localStorage.setItem(`jw_room_${code}`, JSON.stringify(roomData));
+
+                this.online = {
+                    roomCode: code,
+                    isHost: false,
+                    myId: this.online.myId,
+                    players: roomData.players,
+                    answersForCurrentQ: {}
+                };
+
+                this.renderLobby();
+                this.showView('lobby');
+                this.showToast(`Συνδεθήκατε στο δωμάτιο ${code}!`, 'success');
+            }
+
+            renderLobby() {
+                document.getElementById('lobby-room-code').textContent = this.online.roomCode || '----';
+                document.getElementById('lobby-player-count').textContent = this.online.players.length;
+                const list = document.getElementById('lobby-players-list');
+                list.innerHTML = '';
+
+                this.online.players.forEach(p => {
+                    const div = document.createElement('div');
+                    div.className = 'flex items-center justify-between px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200';
+                    div.innerHTML = `
+                        <div class="flex items-center gap-2.5">
+                            <span class="text-xl">${p.avatar}</span>
+                            <span class="font-bold text-sm text-jw-navy">${p.name}</span>
+                        </div>
+                        <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full ${p.isHost ? 'bg-jw-goldLight text-amber-900' : 'bg-jw-light text-jw-blue'}">
+                            ${p.isHost ? 'Οικοδεσπότης' : 'Έτοιμος'}
+                        </span>
+                    `;
+                    list.appendChild(div);
+                });
+
+                document.getElementById('lobby-host-controls').classList.toggle('hidden', !this.online.isHost);
+                document.getElementById('lobby-guest-msg').classList.toggle('hidden', this.online.isHost);
+            }
+
+            copyRoomCode() {
+                if (!this.online.roomCode) return;
+                this.sound.playClick();
+                const temp = document.createElement('textarea');
+                temp.value = this.online.roomCode;
+                document.body.appendChild(temp);
+                temp.select();
+                try {
+                    document.execCommand('copy');
+                    this.showToast(`Αντιγράφηκε ο κωδικός: ${this.online.roomCode}`, 'success');
+                } catch (_) {
+                    this.showToast(`Κωδικός δωματίου: ${this.online.roomCode}`, 'info');
+                }
+                document.body.removeChild(temp);
+            }
+
+            hostStartOnlineGame() {
+                this.sound.playClick();
+                this.startGameFromSetup();
+            }
+
+            // =====================================================================
+            // ΕΝΑΡΞΗ & ΡΟΗ ΠΑΙΧΝΙΔΙΟΥ
+            // =====================================================================
+            startGameFromSetup() {
+                this.sound.playClick();
+                this.activeQuestions = this.prepareQuestionSet();
+                if (this.activeQuestions.length === 0) {
+                    this.showToast('Δεν βρέθηκαν ερωτήσεις για τις επιλεγμένες κατηγορίες.', 'error');
+                    return;
+                }
+
+                this.currentQuestionIdx = 0;
+                this.currentTurnPlayerIdx = 0;
+                this.used5050InGame = false;
+                this.usedHintInGame = false;
+
+                if (this.mode === 'local') {
+                    this.localPlayers = this.localPlayers.map((p, idx) => ({
+                        ...p,
+                        name: (p.name || '').trim() || `Ομάδα ${idx + 1}`,
+                        score: 0,
+                        streak: 0,
+                        correct: 0
+                    }));
+                } else if (this.mode === 'solo') {
+                    this.localPlayers = [
+                        { id: 'solo', name: 'Εσύ', avatar: '🎯', score: 0, streak: 0, correct: 0 }
+                    ];
+                } else if (this.mode === 'online') {
+                    this.online.players = this.online.players.map(p => ({
+                        ...p,
+                        score: 0,
+                        streak: 0,
+                        correct: 0
+                    }));
+                    this.online.answersForCurrentQ = {};
+                }
+
+                this.showView('game');
+                this.renderQuestion();
+            }
+
+            getCurrentPlayersList() {
+                return this.mode === 'online' ? this.online.players : this.localPlayers;
+            }
+
+            renderQuestion() {
+                const q = this.activeQuestions[this.currentQuestionIdx];
+                const total = this.activeQuestions.length;
+                if (!q) {
+                    this.finishGame();
+                    return;
+                }
+
+                this.hasAnsweredCurrent = false;
+                this.online.answersForCurrentQ = {};
+
+                // Επικεφαλίδα ερώτησης & πρόοδος
+                document.getElementById('game-q-counter').textContent = `Ερώτηση ${this.currentQuestionIdx + 1} / ${total}`;
+                document.getElementById('game-q-category').textContent = q.category;
+                document.getElementById('game-progress-bar').style.width = `${((this.currentQuestionIdx + 1) / total) * 100}%`;
+                document.getElementById('question-text').textContent = q.question;
+
+                // Banner σειράς παίκτη
+                const players = this.getCurrentPlayersList();
+                const activePlayer = players[this.currentTurnPlayerIdx % players.length] || players[0];
+                const banner = document.getElementById('active-turn-banner');
+                if (this.mode === 'online') {
+                    banner.classList.add('hidden');
+                } else {
+                    banner.classList.remove('hidden');
+                    document.getElementById('turn-avatar').textContent = activePlayer.avatar;
+                    document.getElementById('turn-subtitle').textContent = this.mode === 'solo' ? 'Ατομική Εξάσκηση' : 'Σειρά του Παίκτη / Ομάδας';
+                    document.getElementById('turn-player-name').textContent = activePlayer.name;
+                    document.getElementById('turn-player-score').textContent = activePlayer.score;
+                    const streakEl = document.getElementById('turn-player-streak');
+                    if (activePlayer.streak >= 2) {
+                        streakEl.textContent = `🔥 Σερί ${activePlayer.streak}`;
+                        streakEl.classList.remove('hidden');
+                    } else {
+                        streakEl.classList.add('hidden');
+                    }
+                }
+
+                // Επαναφορά βοηθειών (Lifelines)
+                const btn5050 = document.getElementById('btn-lifeline-5050');
+                const btnHint = document.getElementById('btn-lifeline-hint');
+                const hintText = document.getElementById('lifeline-hint-text');
+                btn5050.disabled = this.used5050InGame;
+                btnHint.disabled = this.usedHintInGame;
+                hintText.classList.add('hidden');
+                hintText.textContent = '';
+
+                // Απόκρυψη αναμονής & feedback
+                document.getElementById('online-waiting-answers').classList.add('hidden');
+                document.getElementById('feedback-card').classList.add('hidden');
+
+                // Δημιουργία 4 κουμπιών επιλογών
+                const container = document.getElementById('options-container');
+                container.innerHTML = '';
+                const letters = ['Α', 'Β', 'Γ', 'Δ'];
+
+                q.options.forEach((optText, idx) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.dataset.optIndex = idx;
+                    btn.onclick = () => this.submitAnswer(idx);
+                    btn.className = 'option-btn w-full p-4 rounded-2xl border-2 border-slate-200 bg-white text-left flex items-center gap-3.5 shadow-sm cursor-pointer';
+                    btn.innerHTML = `
+                        <span class="opt-letter w-9 h-9 rounded-xl bg-jw-light text-jw-navy font-extrabold text-sm flex items-center justify-center shrink-0 border border-blue-200/70">${letters[idx]}</span>
+                        <span class="font-semibold text-sm sm:text-base text-jw-navy leading-snug">${optText}</span>
+                    `;
+                    container.appendChild(btn);
+                });
+
+                this.renderLiveScoreboard();
+                this.startQuestionTimer();
+            }
+
+            useLifeline5050() {
+                if (this.used5050InGame || this.hasAnsweredCurrent) return;
+                this.sound.playClick();
+                this.used5050InGame = true;
+                document.getElementById('btn-lifeline-5050').disabled = true;
+
+                const q = this.activeQuestions[this.currentQuestionIdx];
+                const wrongIndices = [0, 1, 2, 3].filter(i => i !== q.correctIndex);
+                const toHide = this.shuffleArray(wrongIndices).slice(0, 2);
+
+                document.querySelectorAll('#options-container .option-btn').forEach(btn => {
+                    const idx = parseInt(btn.dataset.optIndex, 10);
+                    if (toHide.includes(idx)) {
+                        btn.disabled = true;
+                        btn.classList.add('opacity-25', 'pointer-events-none', 'line-through');
+                    }
+                });
+                this.showToast('Αφαιρέθηκαν δύο λάθος επιλογές!', 'info');
+            }
+
+            useLifelineHint() {
+                if (this.usedHintInGame || this.hasAnsweredCurrent) return;
+                this.sound.playClick();
+                this.usedHintInGame = true;
+                document.getElementById('btn-lifeline-hint').disabled = true;
+
+                const q = this.activeQuestions[this.currentQuestionIdx];
+                // Εξάγουμε το όνομα του βιβλίου πριν τον αριθμό κεφαλαίου
+                const bookOnly = (q.scripture || '').replace(/\s+\d+.*$/, '').trim();
+                const hintEl = document.getElementById('lifeline-hint-text');
+                hintEl.textContent = `📜 Υπόδειξη: Βιβλίο "${bookOnly || q.scripture}"`;
+                hintEl.classList.remove('hidden');
+            }
+
+            startQuestionTimer() {
+                this.clearTimer();
+                const timerBox = document.getElementById('game-timer-box');
+                const timerText = document.getElementById('game-timer-text');
+
+                if (this.timeLimit <= 0) {
+                    timerBox.classList.add('hidden');
+                    return;
+                }
+
+                timerBox.classList.remove('hidden');
+                timerBox.classList.remove('bg-rose-100', 'text-rose-700');
+                timerBox.classList.add('bg-slate-100', 'text-jw-navy');
+                this.timeLeft = this.timeLimit;
+                timerText.textContent = this.timeLeft;
+
+                this.timerInterval = setInterval(() => {
+                    this.timeLeft -= 1;
+                    timerText.textContent = Math.max(0, this.timeLeft);
+
+                    if (this.timeLeft <= 5 && this.timeLeft > 0) {
+                        timerBox.classList.remove('bg-slate-100', 'text-jw-navy');
+                        timerBox.classList.add('bg-rose-100', 'text-rose-700');
+                        this.sound.playTone(700, 0.05, 'sine');
+                    }
+
+                    if (this.timeLeft <= 0) {
+                        this.clearTimer();
+                        if (!this.hasAnsweredCurrent) {
+                            this.submitAnswer(-1); // Έληξε ο χρόνος
+                        }
+                    }
+                }, 1000);
+            }
+
+            clearTimer() {
+                if (this.timerInterval) {
+                    clearInterval(this.timerInterval);
+                    this.timerInterval = null;
+                }
+            }
+
+            submitAnswer(selectedIdx) {
+                if (this.hasAnsweredCurrent) return;
+                this.hasAnsweredCurrent = true;
+                this.clearTimer();
+
+                const q = this.activeQuestions[this.currentQuestionIdx];
+                const isCorrect = selectedIdx === q.correctIndex;
+
+                // Απενεργοποίηση όλων των επιλογών & χρωματισμός σωστής/λάθος
+                const optionBtns = document.querySelectorAll('#options-container .option-btn');
+                optionBtns.forEach(btn => {
+                    const idx = parseInt(btn.dataset.optIndex, 10);
+                    btn.disabled = true;
+                    btn.classList.remove('option-btn');
+
+                    if (idx === q.correctIndex) {
+                        btn.classList.remove('border-slate-200', 'bg-white');
+                        btn.classList.add('border-emerald-500', 'bg-emerald-50', 'ring-2', 'ring-emerald-500/20');
+                        btn.querySelector('.opt-letter').className = 'opt-letter w-9 h-9 rounded-xl bg-emerald-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0';
+                    } else if (idx === selectedIdx && !isCorrect) {
+                        btn.classList.remove('border-slate-200', 'bg-white');
+                        btn.classList.add('border-rose-500', 'bg-rose-50');
+                        btn.querySelector('.opt-letter').className = 'opt-letter w-9 h-9 rounded-xl bg-rose-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0';
+                    } else {
+                        btn.classList.add('opacity-50');
+                    }
+                });
+
+                // Υπολογισμός πόντων
+                let earnedPoints = 0;
+                const players = this.getCurrentPlayersList();
+                const player = players[this.currentTurnPlayerIdx % players.length] || players[0];
+
+                if (isCorrect) {
+                    this.sound.playCorrect();
+                    player.streak = (player.streak || 0) + 1;
+                    player.correct = (player.correct || 0) + 1;
+                    const speedBonus = this.timeLimit > 0 ? Math.round((this.timeLeft / this.timeLimit) * 50) : 25;
+                    const streakBonus = player.streak >= 2 ? (player.streak - 1) * 20 : 0;
+                    earnedPoints = 100 + speedBonus + streakBonus;
+                    player.score += earnedPoints;
+
+                    if (this.mode === 'solo' && player.score > this.soloRecord) {
+                        this.soloRecord = player.score;
+                        localStorage.setItem('jw_quiz_solo_record', String(this.soloRecord));
+                    }
+                } else {
+                    this.sound.playWrong();
+                    player.streak = 0;
+                }
+
+                this.renderLiveScoreboard();
+
+                // Εμφάνιση κάρτας ανατροφοδότησης
+                const fbCard = document.getElementById('feedback-card');
+                const fbIcon = document.getElementById('feedback-icon');
+                const fbTitle = document.getElementById('feedback-title');
+                const fbPoints = document.getElementById('feedback-points-badge');
+                const fbExp = document.getElementById('feedback-explanation');
+                const fbScripture = document.getElementById('feedback-scripture');
+                const btnNext = document.getElementById('btn-next-question');
+
+                fbCard.classList.remove('hidden', 'bg-emerald-50/90', 'border-emerald-300', 'text-emerald-950', 'bg-rose-50/90', 'border-rose-300', 'text-rose-950', 'bg-amber-50/90', 'border-amber-300', 'text-amber-950');
+
+                if (isCorrect) {
+                    fbCard.classList.add('bg-emerald-50/90', 'border-emerald-300', 'text-emerald-950');
+                    fbIcon.textContent = '✅';
+                    fbTitle.textContent = 'Σωστή Απάντηση!';
+                    fbPoints.textContent = `+${earnedPoints} πόντοι`;
+                    fbPoints.className = 'px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-600 text-white shadow-sm';
+                } else if (selectedIdx === -1) {
+                    fbCard.classList.add('bg-amber-50/90', 'border-amber-300', 'text-amber-950');
+                    fbIcon.textContent = '⏱️';
+                    fbTitle.textContent = 'Τέλος Χρόνου!';
+                    fbPoints.textContent = '+0 πόντοι';
+                    fbPoints.className = 'px-3 py-1 rounded-full text-xs font-extrabold bg-amber-600 text-white shadow-sm';
+                } else {
+                    fbCard.classList.add('bg-rose-50/90', 'border-rose-300', 'text-rose-950');
+                    fbIcon.textContent = '❌';
+                    fbTitle.textContent = 'Όχι ακριβώς';
+                    fbPoints.textContent = '+0 πόντοι';
+                    fbPoints.className = 'px-3 py-1 rounded-full text-xs font-extrabold bg-rose-600 text-white shadow-sm';
+                }
+
+                fbExp.textContent = q.explanation;
+                fbScripture.textContent = q.scripture;
+
+                const isLastQuestion = this.currentQuestionIdx >= this.activeQuestions.length - 1;
+                btnNext.textContent = isLastQuestion ? 'Δείτε τα Αποτελέσματα 🏆' : 'Επόμενη Ερώτηση →';
+                fbCard.classList.remove('hidden');
+            }
+
+            renderLiveScoreboard() {
+                const panel = document.getElementById('live-scoreboard-panel');
+                const list = document.getElementById('live-scoreboard-list');
+                const players = this.getCurrentPlayersList();
+
+                if (this.mode === 'solo' || players.length <= 1) {
+                    panel.classList.add('hidden');
+                    return;
+                }
+
+                panel.classList.remove('hidden');
+                list.innerHTML = '';
+
+                const sorted = [...players].sort((a, b) => b.score - a.score);
+                sorted.forEach((p, rank) => {
+                    const chip = document.createElement('div');
+                    chip.className = `flex items-center gap-2.5 px-3.5 py-2 rounded-xl border text-sm ${
+                        rank === 0 ? 'bg-jw-goldLight border-amber-300 text-amber-950 font-bold' : 'bg-slate-50 border-slate-200 text-jw-navy font-semibold'
+                    }`;
+                    chip.innerHTML = `
+                        <span class="text-xs font-extrabold text-jw-muted">#${rank + 1}</span>
+                        <span>${p.avatar}</span>
+                        <span>${p.name}</span>
+                        <span class="px-2 py-0.5 rounded-lg bg-white text-jw-blue font-extrabold text-xs shadow-2xs">${p.score}</span>
+                    `;
+                    list.appendChild(chip);
+                });
+            }
+
+            nextQuestion() {
+                this.sound.playClick();
+                if (this.currentQuestionIdx + 1 < this.activeQuestions.length) {
+                    this.currentQuestionIdx += 1;
+                    if (this.mode === 'local') {
+                        this.currentTurnPlayerIdx = (this.currentTurnPlayerIdx + 1) % this.localPlayers.length;
+                    }
+                    this.renderQuestion();
+                } else {
+                    this.finishGame();
+                }
+            }
+
+            finishGame() {
+                this.clearTimer();
+                this.sound.playFinish();
+
+                const players = [...this.getCurrentPlayersList()].sort((a, b) => b.score - a.score);
+                const subtitle = document.getElementById('results-subtitle');
+                const lb = document.getElementById('final-leaderboard');
+                lb.innerHTML = '';
+
+                if (this.mode === 'solo') {
+                    const p = players[0];
+                    subtitle.textContent = `Απαντήσατε σωστά σε ${p.correct} από τις ${this.activeQuestions.length} ερωτήσεις!`;
+                } else if (players.length > 0) {
+                    subtitle.textContent = `Νικητής: ${players[0].avatar} ${players[0].name} με ${players[0].score} πόντους!`;
+                }
+
+                const medals = ['🥇', '🥈', '🥉'];
+                players.forEach((p, idx) => {
+                    const card = document.createElement('div');
+                    card.className = `flex items-center justify-between p-4 rounded-2xl border-2 ${
+                        idx === 0 ? 'bg-jw-goldLight/80 border-amber-400 shadow-sm' : 'bg-slate-50 border-slate-200'
+                    }`;
+                    card.innerHTML = `
+                        <div class="flex items-center gap-3">
+                            <span class="text-2xl w-8 text-center">${medals[idx] || `#${idx + 1}`}</span>
+                            <span class="text-2xl">${p.avatar}</span>
+                            <div>
+                                <div class="font-bold text-base text-jw-navy">${p.name}</div>
+                                <div class="text-xs text-jw-muted">Σωστές: ${p.correct || 0} / ${this.activeQuestions.length}</div>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <div class="text-xl font-extrabold text-jw-blue">${p.score}</div>
+                            <div class="text-[11px] font-semibold text-jw-muted uppercase">πόντοι</div>
+                        </div>
+                    `;
+                    lb.appendChild(card);
+                });
+
+                this.showView('results');
+            }
+
+            playAgain() {
+                this.sound.playClick();
+                this.startGameFromSetup();
+            }
+
+            // =====================================================================
+            // ΔΙΑΧΕΙΡΙΣΗ & ΠΡΟΣΘΗΚΗ CUSTOM ΕΡΩΤΗΣΕΩΝ (MODAL)
+            // =====================================================================
+            openQuestionManager() {
+                this.sound.playClick();
+                this.renderCustomQuestionsList();
+                document.getElementById('modal-question-manager').classList.remove('hidden');
+            }
+
+            closeQuestionManager() {
+                this.sound.playClick();
+                document.getElementById('modal-question-manager').classList.add('hidden');
+                this.renderHomeStats();
+                this.renderSetupControls();
+            }
+
+            saveCustomQuestion(event) {
+                event.preventDefault();
+                this.sound.playClick();
+
+                const category = document.getElementById('cq-category').value;
+                const scripture = document.getElementById('cq-scripture').value.trim();
+                const question = document.getElementById('cq-question').value.trim();
+                const opt0 = document.getElementById('cq-opt0').value.trim();
+                const opt1 = document.getElementById('cq-opt1').value.trim();
+                const opt2 = document.getElementById('cq-opt2').value.trim();
+                const opt3 = document.getElementById('cq-opt3').value.trim();
+                const explanation = document.getElementById('cq-explanation').value.trim();
+
+                if (!question || !scripture || !opt0 || !opt1 || !opt2 || !opt3 || !explanation) {
+                    this.showToast('Συμπληρώστε όλα τα πεδία της ερώτησης.', 'error');
+                    return;
+                }
+
+                this.customQuestions.unshift({
+                    id: 'cq_' + Date.now(),
+                    category,
+                    question,
+                    options: [opt0, opt1, opt2, opt3],
+                    correctIndex: 0,
+                    scripture,
+                    explanation
+                });
+
+                this.saveCustomQuestionsToStorage();
+                document.getElementById('custom-question-form').reset();
+                this.renderCustomQuestionsList();
+                this.renderHomeStats();
+                this.showToast('Η νέα ερώτηση αποθηκεύτηκε!', 'success');
+            }
+
+            deleteCustomQuestion(index) {
+                this.sound.playClick();
+                this.customQuestions.splice(index, 1);
+                this.saveCustomQuestionsToStorage();
+                this.renderCustomQuestionsList();
+                this.renderHomeStats();
+                this.showToast('Η ερώτηση διαγράφηκε.', 'info');
+            }
+
+            renderCustomQuestionsList() {
+                const list = document.getElementById('custom-questions-list');
+                const countEl = document.getElementById('custom-q-count');
+                if (countEl) countEl.textContent = this.customQuestions.length;
+                if (!list) return;
+
+                if (this.customQuestions.length === 0) {
+                    list.innerHTML = '<p class="text-xs text-jw-muted italic py-2">Δεν έχετε προσθέσει ακόμα δικές σας ερωτήσεις.</p>';
+                    return;
+                }
+
+                list.innerHTML = '';
+                this.customQuestions.forEach((q, idx) => {
+                    const item = document.createElement('div');
+                    item.className = 'p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-3';
+                    item.innerHTML = `
+                        <div class="space-y-1">
+                            <div class="flex flex-wrap items-center gap-2 text-xs">
+                                <span class="px-2 py-0.5 rounded-md bg-jw-light text-jw-blue font-bold">${q.category}</span>
+                                <span class="font-serif font-bold text-jw-navy">${q.scripture}</span>
+                            </div>
+                            <p class="text-sm font-semibold text-jw-navy">${q.question}</p>
+                            <p class="text-xs text-emerald-700 font-medium">✓ ${q.options[q.correctIndex]}</p>
+                        </div>
+                        <button type="button" onclick="app.deleteCustomQuestion(${idx})" class="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold shrink-0">Διαγραφή</button>
+                    `;
+                    list.appendChild(item);
+                });
+            }
+
+            exportCustomQuestions() {
+                this.sound.playClick();
+                const dataStr = JSON.stringify(this.customQuestions, null, 2);
+                const blob = new Blob([dataStr], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'bibliko-kouiz-erotiseis.json';
+                a.click();
+                URL.revokeObjectURL(url);
+                this.showToast('Εξήχθησαν οι ερωτήσεις σε JSON.', 'success');
+            }
+
+            importCustomQuestions(event) {
+                const file = event.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    try {
+                        const imported = JSON.parse(e.target.result);
+                        if (!Array.isArray(imported)) throw new Error('Invalid JSON');
+                        const valid = imported.filter(item =>
+                            item && typeof item.question === 'string' && Array.isArray(item.options) && item.options.length >= 2
+                        );
+                        this.customQuestions = [...valid, ...this.customQuestions];
+                        this.saveCustomQuestionsToStorage();
+                        this.renderCustomQuestionsList();
+                        this.renderHomeStats();
+                        this.showToast(`Εισήχθησαν ${valid.length} ερωτήσεις!`, 'success');
+                    } catch (_) {
+                        this.showToast('Μη έγκυρο αρχείο JSON.', 'error');
+                    }
+                    event.target.value = '';
+                };
+                reader.readAsText(file);
+            }
+        }
+
+        // Εκκίνηση της εφαρμογής και έκθεση στο window για τα onclick events
+        const app = new BibleQuizApp();
+        window.app = app;
+    </script>
+</body>
+</html>
